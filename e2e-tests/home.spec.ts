@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,55 @@ import { fileURLToPath } from 'node:url';
 const jobsDir = fileURLToPath(new URL('../src/content/jobs', import.meta.url));
 const expectedRoleCount = readdirSync(jobsDir).filter((f) => f.endsWith('.md')).length;
 
+async function getVisibleRoleCount(page: Page): Promise<number> {
+    return page.getByTestId('role-card').evaluateAll((cards) =>
+        cards.filter((card) => getComputedStyle(card).display !== 'none').length,
+    );
+}
+
 test.describe('Open roles listing', () => {
+    test('filters roles by department and location, combines filters, resets, and shows empty results', async ({ page }) => {
+        await page.goto('/');
+
+        await test.step('filter by department', async () => {
+            await page.getByTestId('department-filter').selectOption({ label: 'Technology' });
+            await expect(page.getByTestId('role-card')).toHaveCount(expectedRoleCount);
+            await expect.poll(() => getVisibleRoleCount(page)).toBe(2);
+        });
+
+        await test.step('filter by location', async () => {
+            await page.getByTestId('reset-filters').click();
+            await page.getByTestId('location-filter').selectOption({
+                label: 'Woodinville, WA, USA',
+            });
+            await expect.poll(() => getVisibleRoleCount(page)).toBe(3);
+        });
+
+        await test.step('combine department and location', async () => {
+            await page.getByTestId('department-filter').selectOption({ label: 'Technology' });
+            await page.getByTestId('location-filter').selectOption({
+                label: 'Remote (US & Canada)',
+            });
+            await expect.poll(() => getVisibleRoleCount(page)).toBe(2);
+        });
+
+        await test.step('show an empty state for incompatible filters', async () => {
+            await page.getByTestId('department-filter').selectOption({ label: 'Technology' });
+            await page.getByTestId('location-filter').selectOption({
+                label: 'Woodinville, WA, USA',
+            });
+            await expect(page.getByTestId('empty-state')).toBeVisible();
+            await expect(page.getByText('No roles match these filters. Try resetting them.')).toBeVisible();
+        });
+
+        await test.step('reset all filters', async () => {
+            await page.getByTestId('reset-filters').click();
+            await expect.poll(() => getVisibleRoleCount(page)).toBe(expectedRoleCount);
+            await expect(page.getByTestId('department-filter')).toHaveValue('');
+            await expect(page.getByTestId('location-filter')).toHaveValue('');
+        });
+    });
+
     test('shows the roles grid with all postings', async ({ page }) => {
         await page.goto('/');
         await expect(page.getByRole('heading', { name: 'Open roles' })).toBeVisible();
